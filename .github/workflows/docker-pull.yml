@@ -35,10 +35,16 @@ jobs:
       
       - name: Get image SHA
         run: |
-          SHA=$(docker inspect \
-            --format='{{.Id}}' \
-            "$DOCKER_IMAGE"
-          )
+          SHA=$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE" |
+            jq -er '
+              first(
+                .manifests[]
+                | select(
+                    .platform.os == "linux"
+                    and .platform.architecture == "amd64"
+                  )
+              ).digest
+            ')
           echo "SHA=$SHA" >> "$GITHUB_ENV"
       
       - name: Login into Aliyun Registry

@@ -3,7 +3,7 @@
  # @Author: LetMeFly
  # @Date: 2026-08-01 22:40:44
  # @LastEditors: LetMeFly.xyz
- # @LastEditTime: 2026-08-02 16:18:38
+ # @LastEditTime: 2026-12-09 21:19:29
 ### 
 
 set -euo pipefail
@@ -110,15 +110,16 @@ echo "Pulling $DOCKER_IMAGE..."
 
 docker pull "$DOCKER_IMAGE"
 
-ACTUAL_SHA=$(docker inspect \
-    --format='{{.Id}}' \
+ACTUAL_DIGESTS=$(docker image inspect \
+    --format='{{range .RepoDigests}}{{println .}}{{end}}' \
     "$DOCKER_IMAGE"
 )
 
 echo "Expected SHA: $EXPECTED_SHA"
-echo "Actual SHA:   $ACTUAL_SHA"
+echo "Actual RepoDigests:"
+echo "$ACTUAL_DIGESTS"
 
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+if ! grep -Fq "@$EXPECTED_SHA" <<< "$ACTUAL_DIGESTS"; then
     echo "SHA mismatch!" >&2
     docker rmi "$DOCKER_IMAGE" >/dev/null 2>&1 || true
     exit 1
