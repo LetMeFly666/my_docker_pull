@@ -33,14 +33,6 @@ jobs:
           echo "Pulling image: ${{ github.event.client_payload.image }}"
           docker pull "${{ github.event.client_payload.image }}"
       
-      - name: Get image SHA
-        run: |
-          SHA=$(docker inspect \
-            --format='{{.Id}}' \
-            "$DOCKER_IMAGE"
-          )
-          echo "SHA=$SHA" >> "$GITHUB_ENV"
-      
       - name: Login into Aliyun Registry
         run: |
           echo "$ALIYUN_DOCKER_PWD" | docker login -u "$ALIYUN_DOCKER_USERNAME" --password-stdin "$ALIYUN_DOCKER_REGISTRY"
@@ -48,7 +40,25 @@ jobs:
       - name: Push Aliyun
         run: |
           docker tag "$DOCKER_IMAGE" "$DOCKER_ALIYUN_NAME"
-          docker push "$DOCKER_ALIYUN_NAME"
+
+          # Docker 29+ may retain a multi-platform index in the containerd image store.
+          # Push only the runner's platform when the CLI supports it.
+          PUSH_LOG=$(mktemp)
+          if docker push --help | grep -q -- '--platform'; then
+            docker push --platform=linux/amd64 "$DOCKER_ALIYUN_NAME" 2>&1 | tee "$PUSH_LOG"
+          else
+            docker push "$DOCKER_ALIYUN_NAME" 2>&1 | tee "$PUSH_LOG"
+          fi
+
+          SHA=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$PUSH_LOG" | tail -n 1)
+          rm -f "$PUSH_LOG"
+
+          if [[ ! "$SHA" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Failed to get image manifest digest from docker push output!" >&2
+            exit 1
+          fi
+
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
       
       - name: Callback server
         run: |

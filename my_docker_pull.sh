@@ -3,7 +3,7 @@
  # @Author: LetMeFly
  # @Date: 2026-08-01 22:40:44
  # @LastEditors: LetMeFly.xyz
- # @LastEditTime: 2026-08-02 16:18:38
+ # @LastEditTime: 2026-12-09 21:47:43
 ### 
 
 set -euo pipefail
@@ -108,12 +108,21 @@ EXPECTED_SHA=$(echo "$CALLBACK_RESULT" | jq -r '.sha')
 
 echo "Pulling $DOCKER_IMAGE..."
 
-docker pull "$DOCKER_IMAGE"
+# Read the registry manifest digest from docker pull output.
+# Do not use docker inspect .Id: it differs between image stores.
+PULL_LOG=$(mktemp)
+if ! docker pull "$DOCKER_IMAGE" 2>&1 | tee "$PULL_LOG"; then
+    rm -f "$PULL_LOG"
+    exit 1
+fi
 
-ACTUAL_SHA=$(docker inspect \
-    --format='{{.Id}}' \
-    "$DOCKER_IMAGE"
-)
+ACTUAL_SHA=$(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' "$PULL_LOG" | tail -n 1)
+rm -f "$PULL_LOG"
+
+if [[ ! "$ACTUAL_SHA" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "Failed to get image manifest digest from docker pull output!" >&2
+    exit 1
+fi
 
 echo "Expected SHA: $EXPECTED_SHA"
 echo "Actual SHA:   $ACTUAL_SHA"
