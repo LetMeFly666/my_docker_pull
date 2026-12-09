@@ -18,105 +18,49 @@ jobs:
       ALIYUN_DOCKER_NAMESPACE: ${{ secrets.ALIYUN_DOCKER_NAMESPACE }}
       SERVER_CALLBACK_URL: ${{ secrets.SERVER_CALLBACK_URL }}
       SERVER_CALLBACK_TOKEN: ${{ secrets.SERVER_CALLBACK_TOKEN }}
-      SOURCE_IMAGE: ${{ github.event.client_payload.image }}
-      REQUEST_ID: ${{ github.event.client_payload.req_id }}
-      DOCKER_PLATFORM: linux/amd64
-
+    
     steps:
       - name: Prepare image name
-        shell: bash
         run: |
-          set -euo pipefail
-
-          if [[ -z "$SOURCE_IMAGE" || -z "$REQUEST_ID" ]]; then
-            echo "Missing source image or request ID!" >&2
-            exit 1
-          fi
-
-          # Aliyun does not support multi-level repository names.
-          ALIYUN_IMAGE=$(printf '%s' "$SOURCE_IMAGE" | tr '/' '-')
-
-          DOCKER_ALIYUN_NAME="$ALIYUN_DOCKER_REGISTRY/$ALIYUN_DOCKER_NAMESPACE/$ALIYUN_IMAGE"
-
-          echo "DOCKER_IMAGE=$SOURCE_IMAGE" >> "$GITHUB_ENV"
-          echo "DOCKER_ALIYUN_NAME=$DOCKER_ALIYUN_NAME" >> "$GITHUB_ENV"
-
+          IMAGE="${{ github.event.client_payload.image }}"
+          # 阿里云不支持多级repo
+          ALIYUN_IMAGE=$(echo "$IMAGE" | tr '/' '-')
+          echo "DOCKER_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "DOCKER_ALIYUN_NAME=$ALIYUN_DOCKER_REGISTRY/$ALIYUN_DOCKER_NAMESPACE/$ALIYUN_IMAGE" >> "$GITHUB_ENV"
+      
       - name: Pull Docker image
-        shell: bash
         run: |
-          set -euo pipefail
-
-          echo "Pulling image: $DOCKER_IMAGE"
-
-          # Always pull the same platform.
-          docker pull --platform="$DOCKER_PLATFORM" "$DOCKER_IMAGE"
-
+          echo "Pulling image: ${{ github.event.client_payload.image }}"
+          docker pull "${{ github.event.client_payload.image }}"
+      
+      - name: Get image SHA
+        run: |
+          SHA=$(docker inspect \
+            --format='{{.Id}}' \
+            "$DOCKER_IMAGE"
+          )
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+      
       - name: Login into Aliyun Registry
-        shell: bash
         run: |
-          set -euo pipefail
-
-          printf '%s' "$ALIYUN_DOCKER_PWD" |
-            docker login \
-              -u "$ALIYUN_DOCKER_USERNAME" \
-              --password-stdin \
-              "$ALIYUN_DOCKER_REGISTRY"
-
-      - name: Push Aliyun and get manifest digest
-        shell: bash
+          echo "$ALIYUN_DOCKER_PWD" | docker login -u "$ALIYUN_DOCKER_USERNAME" --password-stdin "$ALIYUN_DOCKER_REGISTRY"
+      
+      - name: Push Aliyun
         run: |
-          set -euo pipefail
-
           docker tag "$DOCKER_IMAGE" "$DOCKER_ALIYUN_NAME"
-
-          PUSH_LOG=$(mktemp)
-
-          # Push only the selected platform as a single-platform image.
-          if ! docker push \
-              --platform="$DOCKER_PLATFORM" \
-              "$DOCKER_ALIYUN_NAME" 2>&1 | tee "$PUSH_LOG"; then
-            echo "Failed to push image to Aliyun!" >&2
-            rm -f "$PUSH_LOG"
-            exit 1
-          fi
-
-          # Extract the digest returned by the Registry.
-          DIGEST=$(sed -nE \
-            's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' \
-            "$PUSH_LOG" | tail -n 1)
-
-          rm -f "$PUSH_LOG"
-
-          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Failed to extract pushed manifest digest!" >&2
-            exit 1
-          fi
-
-          echo "Pushed manifest digest: $DIGEST"
-
-          echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
-
+          docker push "$DOCKER_ALIYUN_NAME"
+      
       - name: Callback server
-        shell: bash
         run: |
-          set -euo pipefail
-
-          jq -cn \
-            --arg req_id "$REQUEST_ID" \
-            --arg image "$DOCKER_ALIYUN_NAME" \
-            --arg sha "$DIGEST" \
-            --arg token "$SERVER_CALLBACK_TOKEN" \
-            '{
-              req_id: $req_id,
-              DOCKER_ALIYUN_NAME: $image,
-              sha: $sha,
-              token: $token
-            }' |
-            curl \
-              --fail \
-              --silent \
-              --show-error \
-              -X POST \
-              "$SERVER_CALLBACK_URL" \
-              -H "Content-Type:text/plain" \
-              --data-binary @-
+          curl \
+            -X POST \
+            "$SERVER_CALLBACK_URL" \
+            -H "Content-Type:text/plain" \
+            -d "
+              {
+                \"req_id\": \"${{ github.event.client_payload.req_id }}\",
+                \"DOCKER_ALIYUN_NAME\": \"$DOCKER_ALIYUN_NAME\",
+                \"sha\": \"$SHA\",
+                \"token\": \"$SERVER_CALLBACK_TOKEN\"
+              }
+            "
